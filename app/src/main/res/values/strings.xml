@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">AI Ad Запись</string>
+    <string name="record_start">Начать запись</string>
+    <string name="record_stop">Остановить запись</string>
+    <string name="no_permissions">Нужен доступ к камере и точной геолокации</string>
+    <string name="open_settings">Открыть настройки</string>
+    <string name="status_gps">GPS: ±%1$d м</string>
+    <string name="status_gps_none">GPS: нет</string>
+    <string name="status_gps_off">GPS: выключен</string>
+    <string name="status_gps_sats">GPS: нет, спутники %1$d/%2$d</string>
+    <string name="status_network">Сеть: ±%1$d м</string>
+    <string name="status_network_none">Сеть: нет</string>
+    <string name="status_cells">Вышки: %1$d</string>
+    <string name="free_space">свободно %1$s</string>
+    <string name="record_failed">Ошибка записи, код %1$d</string>
+    <string name="error_storage">Запись остановлена: кончилось место</string>
+    <string name="error_camera">Запись остановлена: камера отключилась</string>
+    <string name="error_no_data">Видео не записалось: камера не отдала ни одного кадра</string>
+</resources>
