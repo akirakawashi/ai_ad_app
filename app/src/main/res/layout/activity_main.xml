@@ -40,6 +40,12 @@
             <TextView
                 android:id="@+id/status_cells"
                 style="@style/StatusRow" />
+
+            <!-- Только в отладочной сборке: состояние отправки на отладочный сервер. -->
+            <TextView
+                android:id="@+id/status_upload"
+                style="@style/StatusRow"
+                android:visibility="gone" />
         </LinearLayout>
 
         <!-- Время записи, её размер и свободное место. -->

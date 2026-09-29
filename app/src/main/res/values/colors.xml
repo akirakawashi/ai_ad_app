@@ -4,5 +4,6 @@
     <color name="warn">#FFB300</color>
     <color name="bad">#E53935</color>
     <color name="record">#E53935</color>
+    <color name="idle">#9E9E9E</color>
     <color name="icon_background">#1F2933</color>
 </resources>

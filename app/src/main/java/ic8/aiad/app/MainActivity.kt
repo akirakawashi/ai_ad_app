@@ -35,6 +35,8 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -53,6 +55,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var gpsView: TextView
     private lateinit var networkView: TextView
     private lateinit var cellsView: TextView
+    private lateinit var uploadView: TextView
     private lateinit var recTimeView: TextView
     private lateinit var recInfoView: TextView
     private lateinit var permissionPanel: View
@@ -82,6 +85,9 @@ class MainActivity : ComponentActivity() {
     private var recordedBytes = 0L
     private var blinkOn = false
 
+    // Задачи отправки на отладочный сервер, по одной на запись.
+    private var uploads: List<WorkInfo> = emptyList()
+
     // Раз в секунду опрашиваем вышки и обновляем экран.
     private val ticker = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
@@ -105,11 +111,21 @@ class MainActivity : ComponentActivity() {
         gpsView = findViewById(R.id.status_gps)
         networkView = findViewById(R.id.status_network)
         cellsView = findViewById(R.id.status_cells)
+        uploadView = findViewById(R.id.status_upload)
         recTimeView = findViewById(R.id.rec_time)
         recInfoView = findViewById(R.id.rec_info)
         permissionPanel = findViewById(R.id.permission_panel)
         recordButton.setOnClickListener { toggleRecording() }
         findViewById<View>(R.id.open_settings).setOnClickListener { openAppSettings() }
+        if (debugExtras) {
+            uploadView.visibility = View.VISIBLE
+            WorkManager.getInstance(this)
+                .getWorkInfosByTagLiveData(UploadWorker.TAG_UPLOAD)
+                .observe(this) { infos ->
+                    uploads = infos
+                    updateStatus()
+                }
+        }
         // Свободное место и строки состояния видны сразу, ещё до выдачи доступа.
         updateStatus()
 
@@ -214,6 +230,9 @@ class MainActivity : ComponentActivity() {
                 }
                 if (debugExtras) recordingPrefix?.let { writeMeta(it) }
                 closeLogs()
+                if (UploadWorker.isConfigured) {
+                    recordingPrefix?.let { UploadWorker.enqueue(this, it) }
+                }
                 recording = null
                 showRecording(false)
                 setRecordEnabled(true)
@@ -326,7 +345,35 @@ class MainActivity : ComponentActivity() {
             getString(R.string.status_cells, cells),
             if (cells > 0) R.color.good else R.color.warn,
         )
+        if (debugExtras) updateUploadRow()
         updateRecordingPanel()
+    }
+
+    /**
+     * Строка «Отправка»: сколько записей ждёт очереди, а если очередь пуста — чем кончилась
+     * отправка последней записи. Смотрим именно последнюю: WorkManager хранит упавшую задачу
+     * около суток, и иначе ошибка висела бы, даже когда новые записи уже уходят.
+     */
+    private fun updateUploadRow() {
+        val pending = uploads.count { !it.state.isFinished }
+        val latest = uploads.maxByOrNull { UploadWorker.recordingOf(it) }
+        when {
+            !UploadWorker.isConfigured ->
+                setRow(uploadView, getString(R.string.status_upload_off), R.color.warn)
+            pending > 0 ->
+                setRow(uploadView, getString(R.string.status_upload_pending, pending), R.color.warn)
+            latest == null ->
+                setRow(uploadView, getString(R.string.status_upload_idle), R.color.idle)
+            latest.state == WorkInfo.State.FAILED -> setRow(
+                uploadView,
+                getString(
+                    R.string.status_upload_failed,
+                    latest.outputData.getString(UploadWorker.KEY_ERROR).orEmpty(),
+                ),
+                R.color.bad,
+            )
+            else -> setRow(uploadView, getString(R.string.status_upload_done), R.color.good)
+        }
     }
 
     /** Строка состояния: текст и цвет точки — зелёный, жёлтый или красный. */
