@@ -21,6 +21,7 @@ class LocationLogger(context: Context) {
     private val lastFix = mutableMapOf<String, Location>()
     private val listeners = PROVIDERS.associateWith { LocationListenerCompat { onLocation(it) } }
 
+    /** Запускает получение координат от доступных GPS- и сетевого провайдеров. */
     @SuppressLint("MissingPermission") // вызывается только после проверки доступа к геолокации
     fun start() {
         for ((provider, listener) in listeners) {
@@ -30,17 +31,29 @@ class LocationLogger(context: Context) {
         }
     }
 
+    /** Останавливает получение координат от всех провайдеров. */
     fun stop() {
         listeners.values.forEach(manager::removeUpdates)
     }
 
-    /** Точность последней точки источника в метрах или null, если точка старше [maxAgeMs]. */
+    /**
+     * Возвращает точность свежей точки выбранного источника.
+     *
+     * @param provider Имя провайдера координат, например `gps` или `network`.
+     * @param maxAgeMs Максимальный возраст точки в миллисекундах.
+     * @return Точность в метрах или `null`, если свежей точки нет.
+     */
     fun freshAccuracy(provider: String, maxAgeMs: Long): Int? {
         val fix = lastFix[provider] ?: return null
         val ageMs = (SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos) / 1_000_000
         return if (ageMs <= maxAgeMs) fix.accuracy.roundToInt() else null
     }
 
+    /**
+     * Запоминает новую точку провайдера и записывает её координаты и точность в CSV.
+     *
+     * @param location Новая точка от GPS- или сетевого провайдера.
+     */
     private fun onLocation(location: Location) {
         val provider = location.provider ?: return
         lastFix[provider] = location

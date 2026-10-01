@@ -37,7 +37,11 @@ class CsvLog(private val file: File, header: String) : Closeable {
         }
     }
 
-    /** Задаёт момент первого кадра и дописывает строки, накопленные до него. */
+    /**
+     * Задаёт момент первого кадра и дописывает строки, накопленные до него.
+     *
+     * @param firstFrameNanos Момент первого кадра по часам `elapsedRealtimeNanos`.
+     */
     fun start(firstFrameNanos: Long) {
         if (startNanos != null) return
         startNanos = firstFrameNanos
@@ -45,11 +49,23 @@ class CsvLog(private val file: File, header: String) : Closeable {
         pending.clear()
     }
 
+    /**
+     * Записывает событие сразу или откладывает его до появления времени первого кадра.
+     *
+     * @param eventNanos Время события по часам `elapsedRealtimeNanos`.
+     * @param values Значения колонок после `video_ms`.
+     */
     fun write(eventNanos: Long, vararg values: Any?) {
         if (writer == null) return
         if (startNanos == null) pending.add(eventNanos to values) else writeRow(eventNanos, values)
     }
 
+    /**
+     * Записывает готовую строку CSV и периодически сбрасывает буфер на диск.
+     *
+     * @param eventNanos Время события по часам `elapsedRealtimeNanos`.
+     * @param values Значения колонок после `video_ms`.
+     */
     private fun writeRow(eventNanos: Long, values: Array<out Any?>) {
         val out = writer ?: return
         val start = startNanos ?: return
@@ -72,6 +88,7 @@ class CsvLog(private val file: File, header: String) : Closeable {
         }
     }
 
+    /** Закрывает файл; повторный вызов ничего не делает. */
     override fun close() {
         val out = writer ?: return
         writer = null
@@ -87,7 +104,18 @@ class CsvLog(private val file: File, header: String) : Closeable {
     }
 }
 
-/** Число с точкой: `format` в русской локали поставил бы запятую и сломал CSV. */
+/**
+ * Форматирует число с точкой, чтобы русская локаль не сломала CSV запятой.
+ *
+ * @param digits Число знаков после точки.
+ * @return Строка с заданной точностью и точкой как десятичным разделителем.
+ */
 fun Double.csv(digits: Int): String = String.format(Locale.ROOT, "%.${digits}f", this)
 
+/**
+ * Форматирует `Float` для CSV по тем же правилам, что и [Double.csv].
+ *
+ * @param digits Число знаков после точки.
+ * @return Строка с заданной точностью и точкой как десятичным разделителем.
+ */
 fun Float.csv(digits: Int): String = toDouble().csv(digits)

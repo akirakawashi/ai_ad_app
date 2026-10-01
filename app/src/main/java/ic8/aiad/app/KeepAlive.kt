@@ -28,15 +28,26 @@ class KeepAlive(context: Context) {
     private var cellular: Network? = null
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
+        /**
+         * Запоминает сотовую сеть, через которую можно будить модем.
+         *
+         * @param network Доступная сотовая сеть.
+         */
         override fun onAvailable(network: Network) {
             cellular = network
         }
 
+        /**
+         * Убирает сотовую сеть, когда Android сообщает о её потере.
+         *
+         * @param network Потерянная сеть.
+         */
         override fun onLost(network: Network) {
             if (cellular == network) cellular = null
         }
     }
 
+    /** Запрашивает сотовую сеть и запускает периодические DNS-запросы. */
     @SuppressLint("MissingPermission") // CHANGE_NETWORK_STATE есть только в отладочной сборке
     fun start() {
         if (executor != null) return
@@ -50,6 +61,7 @@ class KeepAlive(context: Context) {
         }
     }
 
+    /** Останавливает DNS-запросы и освобождает сотовую сеть. */
     fun stop() {
         val running = executor ?: return
         executor = null
@@ -58,6 +70,7 @@ class KeepAlive(context: Context) {
         cellular = null
     }
 
+    /** Отправляет через сотовую сеть DNS-запрос с уникальным именем. */
     private fun ping() {
         val network = cellular ?: return
         try {

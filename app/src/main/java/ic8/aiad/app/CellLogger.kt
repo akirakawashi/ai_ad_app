@@ -46,6 +46,7 @@ class CellLogger(private val context: Context, private val extended: Boolean) {
     private var requestedAtNanos = 0L // 0 — запроса в работе нет
     private var lastStampNanos = 0L
 
+    /** Запрашивает у модема свежий список обслуживающих и соседних вышек. */
     @SuppressLint("MissingPermission") // вызывается только после проверки доступа к геолокации
     fun poll() {
         if (!hasRadio) return
@@ -59,11 +60,22 @@ class CellLogger(private val context: Context, private val extended: Boolean) {
         telephony.requestCellInfoUpdate(
             ContextCompat.getMainExecutor(context),
             object : TelephonyManager.CellInfoCallback() {
+                /**
+                 * Принимает ответ модема и передаёт поддерживаемые типы вышек в журнал.
+                 *
+                 * @param cellInfo Вышки из ответа модема.
+                 */
                 override fun onCellInfo(cellInfo: List<CellInfo>) {
                     if (id == requestId) requestedAtNanos = 0L
                     onCells(cellInfo)
                 }
 
+                /**
+                 * Освобождает запрос после ошибки модема, чтобы следующий опрос мог повториться.
+                 *
+                 * @param errorCode Код ошибки Android Telephony.
+                 * @param detail Причина ошибки, если модем её передал.
+                 */
                 override fun onError(errorCode: Int, detail: Throwable?) {
                     if (id == requestId) requestedAtNanos = 0L
                 }
@@ -71,6 +83,11 @@ class CellLogger(private val context: Context, private val extended: Boolean) {
         )
     }
 
+    /**
+     * Отбрасывает неподдерживаемые и повторные данные модема, затем пишет свежие вышки.
+     *
+     * @param cellInfo Вышки из ответа модема.
+     */
     private fun onCells(cellInfo: List<CellInfo>) {
         val cells = cellInfo.filter { it is CellInfoLte || it is CellInfoWcdma || it is CellInfoGsm }
         lastCount = cells.size
@@ -81,6 +98,11 @@ class CellLogger(private val context: Context, private val extended: Boolean) {
         cells.forEach { write(it) }
     }
 
+    /**
+     * Преобразует одну вышку LTE, WCDMA или GSM в строку CSV.
+     *
+     * @param cell Вышка, которую нужно записать.
+     */
     private fun write(cell: CellInfo) {
         val out = log ?: return
         val serving = if (cell.isRegistered) 1 else 0
@@ -113,6 +135,13 @@ class CellLogger(private val context: Context, private val extended: Boolean) {
         out.write(cell.stampNanos, *row.toTypedArray())
     }
 
+    /**
+     * Добавляет расширенные показатели LTE, когда они включены для debug-сборки.
+     *
+     * @param rsrq Качество принятого сигнала или `null`, если модем его не сообщил.
+     * @param rssnr Отношение сигнал/шум или `null`, если модем его не сообщил.
+     * @return Два расширенных значения либо пустой список.
+     */
     private fun extras(rsrq: Int?, rssnr: Int?): List<Int?> =
         if (extended) listOf(rsrq, rssnr) else emptyList()
 

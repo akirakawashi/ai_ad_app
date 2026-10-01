@@ -19,8 +19,12 @@ object RecordingMeta {
     private const val TAG = "RecordingMeta"
 
     /**
-     * [firstFrameDelayMs] — на сколько первый кадр пришёл позже события Start,
-     * [firstFrameUtcMs] — время первого кадра по часам телефона.
+     * Записывает сведения о телефоне, сети и первом кадре в `_meta.json`.
+     *
+     * @param context Контекст приложения для версии и данных SIM-карты.
+     * @param file Файл `_meta.json`, который нужно создать или заменить.
+     * @param firstFrameDelayMs Задержка первого кадра после события Start или `null`.
+     * @param firstFrameUtcMs Время первого кадра по часам телефона или `null`.
      */
     fun write(context: Context, file: File, firstFrameDelayMs: Long?, firstFrameUtcMs: Long?) {
         val telephony = context.getSystemService(TelephonyManager::class.java)
@@ -43,6 +47,12 @@ object RecordingMeta {
         }
     }
 
+    /**
+     * Читает имя версии установленного приложения с учётом версии Android API.
+     *
+     * @param context Контекст приложения.
+     * @return Имя версии приложения или `null`, если оно не задано.
+     */
     private fun appVersion(context: Context): String? {
         val pm = context.packageManager
         val info = if (Build.VERSION.SDK_INT >= 33) {
@@ -54,6 +64,12 @@ object RecordingMeta {
         return info.versionName
     }
 
+    /**
+     * Выполняет чтение свойства модема, которое может бросить исключение без SIM-карты.
+     *
+     * @param read Операция чтения строкового свойства.
+     * @return Прочитанное значение или `null` при ошибке Android API.
+     */
     private fun safe(read: () -> String?): String? = try {
         read()
     } catch (_: RuntimeException) {

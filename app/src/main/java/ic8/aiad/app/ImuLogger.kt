@@ -19,12 +19,19 @@ class ImuLogger(context: Context) : SensorEventListener {
     private val sensor = manager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
     private val quaternion = FloatArray(4)
 
+    /** Запускает получение кватерниона ориентации с частотой около 20 Гц. */
     fun start() {
         sensor?.let { manager.registerListener(this, it, SAMPLING_PERIOD_US) }
     }
 
+    /** Останавливает получение данных датчика ориентации. */
     fun stop() = manager.unregisterListener(this)
 
+    /**
+     * Преобразует вектор вращения в кватернион и записывает его в CSV.
+     *
+     * @param event Новое измерение датчика ориентации.
+     */
     override fun onSensorChanged(event: SensorEvent) {
         val out = log ?: return
         SensorManager.getQuaternionFromVector(quaternion, event.values)
@@ -32,6 +39,12 @@ class ImuLogger(context: Context) : SensorEventListener {
         out.write(event.timestamp, w.csv(5), x.csv(5), y.csv(5), z.csv(5))
     }
 
+    /**
+     * Принимает изменение точности датчика; журналу оно не требуется.
+     *
+     * @param sensor Датчик, точность которого изменилась, или `null`.
+     * @param accuracy Новая точность по шкале Android Sensor API.
+     */
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     companion object {

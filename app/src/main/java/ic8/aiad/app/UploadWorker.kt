@@ -36,6 +36,11 @@ import java.util.concurrent.TimeUnit
  */
 class UploadWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
 
+    /**
+     * Отправляет все найденные файлы записи и выбирает итог задачи WorkManager.
+     *
+     * @return Успех, повтор или необратимая ошибка отправки.
+     */
     override fun doWork(): Result {
         val prefix = inputData.getString(KEY_PREFIX) ?: return Result.failure()
         val recordingId = File(prefix).name
@@ -56,6 +61,14 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
         return if (retry) Result.retry() else Result.success()
     }
 
+    /**
+     * Отправляет один файл и сверяет его SHA-256 с ответом сервера.
+     *
+     * @param file Локальный CSV- или JSON-файл.
+     * @param device Идентификатор телефона в пути сервера.
+     * @param recordingId Идентификатор записи в пути сервера.
+     * @return Результат отправки: успех, повтор или отказ сервера.
+     */
     private fun send(file: File, device: String, recordingId: String): Outcome {
         val base = BuildConfig.DEBUG_SERVER_URL.trimEnd('/')
         val url = URL("$base/api/v1/recordings/$device/$recordingId/files/${file.name}")
@@ -120,7 +133,12 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
             get() = BuildConfig.DEBUG_SERVER_URL.isNotEmpty() &&
                 BuildConfig.DEBUG_SERVER_TOKEN.isNotEmpty()
 
-        /** Ставит в очередь отправку записи. [prefix] — путь к её файлам без расширения. */
+        /**
+         * Ставит в очередь отправку записи с заменой прежней задачи для того же имени.
+         *
+         * @param context Контекст приложения для доступа к WorkManager.
+         * @param prefix Путь к файлам записи без расширения.
+         */
         fun enqueue(context: Context, prefix: String) {
             val request = OneTimeWorkRequest.Builder(UploadWorker::class.java)
                 .setInputData(Data.Builder().putString(KEY_PREFIX, prefix).build())
@@ -136,20 +154,36 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
         }
 
         /**
-         * Имя записи, которую отправляет задача, например `20260929_110615`. Имена — время
-         * старта, поэтому при сравнении строк последняя запись оказывается наибольшей.
+         * Находит имя записи, которую отправляет задача, например `20260929_110615`.
+         *
+         * Имена содержат время старта, поэтому при сравнении строк последняя запись оказывается
+         * наибольшей.
+         *
+         * @param info Состояние задачи WorkManager с тегом записи.
+         * @return Имя записи или пустая строка, если нужного тега нет.
          */
         fun recordingOf(info: WorkInfo): String =
             info.tags.firstOrNull { it.startsWith(TAG_RECORDING_PREFIX) }
                 ?.removePrefix(TAG_RECORDING_PREFIX)
                 .orEmpty()
 
+        /**
+         * Выбирает MIME-тип по расширению файла телеметрии.
+         *
+         * @param file CSV- или JSON-файл записи.
+         * @return `application/json` для JSON, иначе `text/csv`.
+         */
         private fun contentType(file: File) =
             if (file.name.endsWith(".json")) "application/json" else "text/csv"
 
         /**
-         * Имя папки телефона на сервере: производитель, модель и начало ANDROID_ID, например
-         * `realme-RMX2063-1a2b3c4d`. Сервер пускает только латиницу, цифры, «.», «_» и «-».
+         * Собирает имя папки телефона из производителя, модели и начала ANDROID_ID.
+         *
+         * Сервер пускает только латиницу, цифры, «.», «_» и «-»; пример результата —
+         * `realme-RMX2063-1a2b3c4d`.
+         *
+         * @param context Контекст приложения для чтения ANDROID_ID.
+         * @return Безопасный идентификатор телефона длиной не более 64 символов.
          */
         @SuppressLint("HardwareIds") // нужен стабильный номер телефона, а не рекламный
         private fun deviceId(context: Context): String {
@@ -163,6 +197,11 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
                 .ifEmpty { "phone" }
         }
 
+        /**
+         * Преобразует байты хэша в шестнадцатеричную строку.
+         *
+         * @return Строка из двух шестнадцатеричных символов на каждый байт.
+         */
         private fun ByteArray.toHex() =
             joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
     }

@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
     // Раз в секунду опрашиваем вышки и обновляем экран.
     private val ticker = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
+        /** Опрашивает модем, обновляет экран и планирует следующий такт через секунду. */
         override fun run() {
             cellLogger.poll()
             updateStatus()
@@ -103,6 +104,11 @@ class MainActivity : ComponentActivity() {
             if (!startIfPermitted()) permissionPanel.visibility = View.VISIBLE
         }
 
+    /**
+     * Создаёт экран, связывает элементы интерфейса и запрашивает недостающие разрешения.
+     *
+     * @param savedInstanceState Сохранённое состояние Activity или `null` при первом запуске.
+     */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -132,12 +138,14 @@ class MainActivity : ComponentActivity() {
         if (!hasPermissions()) permissionRequest.launch(PERMISSIONS)
     }
 
+    /** Запускает камеру и сбор телеметрии, когда Activity становится видимой. */
     override fun onStart() {
         super.onStart()
         // Сюда же попадаем после настроек телефона, если доступ выдали там.
         startIfPermitted()
     }
 
+    /** Останавливает активную запись до того, как CameraX закроет камеру. */
     override fun onPause() {
         // CameraX закрывает камеру по событию ON_STOP, а оно приходит раньше нашего onStop().
         // Останавливаем запись здесь, пока камера работает, иначе MP4 закроется с ошибкой
@@ -146,6 +154,7 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    /** Останавливает периодическое обновление и получение координат и спутников. */
     override fun onStop() {
         ticker.removeCallbacks(tick)
         locationLogger.stop()
@@ -153,11 +162,20 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    /**
+     * Проверяет разрешения на камеру и точную геолокацию.
+     *
+     * @return `true`, если выданы все обязательные разрешения.
+     */
     private fun hasPermissions() = REQUIRED_PERMISSIONS.all {
         ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
     }
 
-    /** Запускает камеру, геолокацию и опрос вышек, если доступ уже выдан. */
+    /**
+     * Запускает камеру, геолокацию и опрос вышек, если доступ уже выдан.
+     *
+     * @return `true`, если обязательные разрешения есть и службы запущены.
+     */
     private fun startIfPermitted(): Boolean {
         if (!hasPermissions()) return false
         permissionPanel.visibility = View.GONE
@@ -172,11 +190,13 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
+    /** Открывает системную страницу разрешений текущего приложения. */
     private fun openAppSettings() {
         val uri = Uri.fromParts("package", packageName, null)
         startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
     }
 
+    /** Подключает превью задней камеры и подготовленный видеорекордер к Activity. */
     private fun startCamera() {
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
@@ -193,8 +213,14 @@ class MainActivity : ComponentActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    /**
+     * Выбирает каталог приложения для видео и файлов телеметрии.
+     *
+     * @return Внешний каталог Movies или внутренний каталог файлов, если внешний недоступен.
+     */
     private fun recordingsDir() = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir
 
+    /** Начинает новую запись или просит CameraX завершить текущую. */
     private fun toggleRecording() {
         recording?.let {
             // Кнопка вернётся, когда CameraX допишет файл (событие Finalize).
@@ -217,6 +243,11 @@ class MainActivity : ComponentActivity() {
         showRecording(true)
     }
 
+    /**
+     * Обновляет состояние записи по событию CameraX и завершает связанные файлы.
+     *
+     * @param event Событие запуска, прогресса или завершения записи.
+     */
     private fun onRecordEvent(event: VideoRecordEvent) {
         recordedNanos = event.recordingStats.recordedDurationNanos
         recordedBytes = event.recordingStats.numBytesRecorded
@@ -243,6 +274,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Подбирает понятный текст для кода ошибки CameraX.
+     *
+     * @param error Код ошибки из события `VideoRecordEvent.Finalize`.
+     * @return Локализованное сообщение для пользователя.
+     */
     private fun recordErrorText(error: Int) = when (error) {
         VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE -> getString(R.string.error_storage)
         VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE -> getString(R.string.error_camera)
@@ -251,9 +288,13 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Открывает CSV. `video_ms` во всех считается от момента первого кадра, его находит
+     * Открывает CSV и запускает датчик ориентации и удержание мобильного соединения.
+     *
+     * `video_ms` во всех файлах считается от момента первого кадра, который находит
      * [onRecordStatus]. Датчик ориентации и удержание соединения работают только во время
      * записи: строке состояния они не нужны.
+     *
+     * @param prefix Путь к файлам записи без расширения.
      */
     private fun openLogs(prefix: String) {
         startEventNanos = SystemClock.elapsedRealtimeNanos()
@@ -274,6 +315,8 @@ class MainActivity : ComponentActivity() {
      * Значит, «время события минус длительность» не бывает раньше первого кадра, а минимум за
      * первую секунду почти убирает задержку кодировщика. Нулевую длительность пропускаем: такое
      * событие может прийти раньше первого кадра, например при сбое звука.
+     *
+     * @param recordedNanos Длительность видео, уже записанного кодировщиком, в наносекундах.
      */
     private fun onRecordStatus(recordedNanos: Long) {
         if (logsSynced || recordedNanos <= 0) return
@@ -281,14 +324,25 @@ class MainActivity : ComponentActivity() {
         if (recordedNanos >= SYNC_WINDOW_NANOS) syncLogs(firstFrameNanos)
     }
 
+    /**
+     * Собирает журналы телеметрии, открытые для текущей записи.
+     *
+     * @return Открытые CSV-журналы без отсутствующего GNSS-журнала release-сборки.
+     */
     private fun openedLogs() =
         listOfNotNull(locationLogger.log, cellLogger.log, imuLogger.log, gnssLogger?.log)
 
+    /**
+     * Задаёт всем журналам общий момент первого кадра.
+     *
+     * @param firstFrame Момент первого кадра по часам `elapsedRealtimeNanos`.
+     */
     private fun syncLogs(firstFrame: Long) {
         logsSynced = true
         openedLogs().forEach { it.start(firstFrame) }
     }
 
+    /** Останавливает датчики и соединение, закрывает и отсоединяет журналы записи. */
     private fun closeLogs() {
         imuLogger.stop()
         keepAlive?.stop()
@@ -299,6 +353,11 @@ class MainActivity : ComponentActivity() {
         gnssLogger?.log = null
     }
 
+    /**
+     * Вычисляет время первого кадра и записывает `_meta.json` для debug-сборки.
+     *
+     * @param prefix Путь к файлам записи без расширения.
+     */
     private fun writeMeta(prefix: String) {
         val known = firstFrameNanos != Long.MAX_VALUE
         val delayMs = if (known) (firstFrameNanos - startEventNanos) / 1_000_000 else null
@@ -307,12 +366,21 @@ class MainActivity : ComponentActivity() {
         RecordingMeta.write(this, File("${prefix}_meta.json"), delayMs, utcMs)
     }
 
+    /**
+     * Включает или выключает кнопку записи и меняет её прозрачность.
+     *
+     * @param enabled Доступна ли кнопка для нажатия.
+     */
     private fun setRecordEnabled(enabled: Boolean) {
         recordButton.isEnabled = enabled
         recordButton.alpha = if (enabled) 1f else 0.4f
     }
 
-    /** Кнопка: красный круг — начать, красный квадрат — остановить. */
+    /**
+     * Показывает на кнопке красный круг для старта или квадрат для остановки.
+     *
+     * @param active Идёт ли запись сейчас.
+     */
     private fun showRecording(active: Boolean) {
         recordButton.setImageResource(if (active) R.drawable.ic_stop else R.drawable.ic_record)
         recordButton.contentDescription =
@@ -320,6 +388,7 @@ class MainActivity : ComponentActivity() {
         updateRecordingPanel()
     }
 
+    /** Обновляет строки GPS, сети, вышек, отправки и панель текущей записи. */
     private fun updateStatus() {
         val gps = locationLogger.freshAccuracy(LocationManager.GPS_PROVIDER, GPS_MAX_AGE_MS)
         setRow(
@@ -376,13 +445,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Строка состояния: текст и цвет точки — зелёный, жёлтый или красный. */
+    /**
+     * Заполняет строку состояния текстом и окрашивает её точку.
+     *
+     * @param view Строка состояния на экране.
+     * @param text Текст строки.
+     * @param color Идентификатор цвета точки: зелёного, жёлтого или красного.
+     */
     private fun setRow(view: TextView, text: String, color: Int) {
         view.text = text
         view.compoundDrawableTintList = ColorStateList.valueOf(getColor(color))
     }
 
-    /** Почему нет GPS. Подробности есть только в отладочной сборке: там пишутся спутники. */
+    /**
+     * Объясняет отсутствие свежей точки GPS по состоянию приёмника и спутников.
+     *
+     * Подробности доступны только в debug-сборке, где собирается GNSS-телеметрия.
+     *
+     * @return Локализованный текст для строки GPS.
+     */
     private fun gpsMissingText(): String {
         val gnss = gnssLogger ?: return getString(R.string.status_gps_none)
         if (!gnss.isGpsEnabled()) return getString(R.string.status_gps_off)
@@ -422,6 +503,12 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    /**
+     * Форматирует длительность видео для таймера записи.
+     *
+     * @param nanos Длительность в наносекундах.
+     * @return Время как `MM:SS` либо `H:MM:SS`, если прошёл хотя бы час.
+     */
     private fun formatDuration(nanos: Long): String {
         val seconds = nanos / 1_000_000_000
         val h = seconds / 3600
