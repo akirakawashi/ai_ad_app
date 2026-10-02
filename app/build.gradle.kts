@@ -11,6 +11,25 @@ val localProperties = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 
+val releaseKeystoreFile = rootProject.file("keystore.properties")
+val releaseKeystoreProperties = Properties().apply {
+    if (releaseKeystoreFile.isFile) releaseKeystoreFile.inputStream().use { load(it) }
+}
+if (releaseKeystoreFile.isFile) {
+    val missing = listOf("storeFile", "storePassword", "keyAlias", "keyPassword").filter {
+        releaseKeystoreProperties.getProperty(it).isNullOrBlank()
+    }
+    require(missing.isEmpty()) {
+        "В keystore.properties не заполнены поля: ${missing.joinToString()}"
+    }
+}
+
+/**
+ * Возвращает строковое свойство debug-сервера в виде литерала для BuildConfig.
+ *
+ * @param name Имя свойства в local.properties.
+ * @return Значение в двойных кавычках или пустая строка в кавычках.
+ */
 fun localString(name: String) = "\"${localProperties.getProperty(name, "")}\""
 
 android {
@@ -29,12 +48,25 @@ android {
         buildConfig = true
     }
 
+    signingConfigs {
+        if (releaseKeystoreFile.isFile) {
+            create("release") {
+                storeFile = rootProject.file(releaseKeystoreProperties.getProperty("storeFile"))
+                storePassword = releaseKeystoreProperties.getProperty("storePassword")
+                keyAlias = releaseKeystoreProperties.getProperty("keyAlias")
+                keyPassword = releaseKeystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+    val releaseSigningConfig = signingConfigs.findByName("release")
+
     buildTypes {
         debug {
             buildConfigField("String", "DEBUG_SERVER_URL", localString("debugServer.url"))
             buildConfigField("String", "DEBUG_SERVER_TOKEN", localString("debugServer.token"))
         }
         release {
+            releaseSigningConfig?.let { signingConfig = it }
             buildConfigField("String", "DEBUG_SERVER_URL", "\"\"")
             buildConfigField("String", "DEBUG_SERVER_TOKEN", "\"\"")
         }
