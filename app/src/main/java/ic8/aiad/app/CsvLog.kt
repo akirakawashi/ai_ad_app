@@ -6,71 +6,50 @@ import java.io.BufferedWriter
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.util.Locale
 
 /**
- * CSV рядом с видео. Первая колонка каждой строки — `video_ms`, позиция в ролике: время события
- * по часам elapsedRealtime минус момент первого кадра. Этот момент становится известен примерно
- * через секунду после старта (см. [start]), до тех пор строки копятся в памяти. Событие, снятое
- * раньше первого кадра, получает отрицательное значение.
- *
- * Ошибка записи, например когда кончилось место, останавливает только этот файл. Падать нельзя:
- * CameraX не успел бы закрыть MP4, и видео потом не открылось бы.
+ * Пишет координаты в CSV. Колонка `video_ms` сохраняет имя для совместимости с бэкендом
+ * и содержит миллисекунды от начала записи.
  */
-class CsvLog(private val file: File, header: String) : Closeable {
+class CsvLog(val file: File, header: String, val startedNanos: Long) : Closeable {
 
     private var writer: BufferedWriter? = null
-    private var startNanos: Long? = null
-    private val pending = mutableListOf<Pair<Long, Array<out Any?>>>()
-    private var lastFlushNanos = 0L
+    private var lastFlushNanos = startedNanos
+    var failed = false
+        private set
 
     init {
         try {
-            val out = file.bufferedWriter()
+            val out = Files.newBufferedWriter(
+                file.toPath(),
+                StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE,
+            )
             writer = out
             out.write("video_ms,$header")
             out.newLine()
             out.flush()
         } catch (e: IOException) {
+            failed = true
             Log.e(TAG, "Не удалось открыть $file", e)
             close()
         }
     }
 
     /**
-     * Задаёт момент первого кадра и дописывает строки, накопленные до него.
-     *
-     * @param firstFrameNanos Момент первого кадра по часам `elapsedRealtimeNanos`.
-     */
-    fun start(firstFrameNanos: Long) {
-        if (startNanos != null) return
-        startNanos = firstFrameNanos
-        pending.forEach { (eventNanos, values) -> writeRow(eventNanos, values) }
-        pending.clear()
-    }
-
-    /**
-     * Записывает событие сразу или откладывает его до появления времени первого кадра.
+     * Записывает точку, полученную во время записи, и периодически сбрасывает буфер на диск.
      *
      * @param eventNanos Время события по часам `elapsedRealtimeNanos`.
      * @param values Значения колонок после `video_ms`.
      */
     fun write(eventNanos: Long, vararg values: Any?) {
-        if (writer == null) return
-        if (startNanos == null) pending.add(eventNanos to values) else writeRow(eventNanos, values)
-    }
-
-    /**
-     * Записывает готовую строку CSV и периодически сбрасывает буфер на диск.
-     *
-     * @param eventNanos Время события по часам `elapsedRealtimeNanos`.
-     * @param values Значения колонок после `video_ms`.
-     */
-    private fun writeRow(eventNanos: Long, values: Array<out Any?>) {
+        if (eventNanos < startedNanos) return
         val out = writer ?: return
-        val start = startNanos ?: return
         try {
-            out.write(((eventNanos - start) / 1_000_000).toString())
+            out.write(((eventNanos - startedNanos) / 1_000_000).toString())
             for (value in values) {
                 out.write(",")
                 out.write(value?.toString() ?: "")
@@ -83,18 +62,20 @@ class CsvLog(private val file: File, header: String) : Closeable {
                 lastFlushNanos = now
             }
         } catch (e: IOException) {
+            failed = true
             Log.e(TAG, "Запись в $file остановлена", e)
             close()
         }
     }
 
-    /** Закрывает файл; повторный вызов ничего не делает. */
+    /** Закрывает файл и отмечает ошибку, если буфер сохранить не удалось. */
     override fun close() {
         val out = writer ?: return
         writer = null
         try {
             out.close()
         } catch (e: IOException) {
+            failed = true
             Log.e(TAG, "Не удалось закрыть $file", e)
         }
     }

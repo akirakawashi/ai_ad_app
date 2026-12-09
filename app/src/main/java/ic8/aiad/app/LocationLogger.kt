@@ -37,6 +37,13 @@ class LocationLogger(context: Context) {
     }
 
     /**
+     * Проверяет, включён ли GPS в системных настройках.
+     *
+     * @return true, если GPS-провайдер включён.
+     */
+    fun isGpsEnabled(): Boolean = manager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+
+    /**
      * Возвращает точность свежей точки выбранного источника.
      *
      * @param provider Имя провайдера координат, например `gps` или `network`.

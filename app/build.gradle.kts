@@ -74,14 +74,6 @@ android {
 }
 
 dependencies {
-    val camerax = "1.6.2"
     implementation("androidx.activity:activity:1.13.0")
-    implementation("androidx.camera:camera-core:$camerax")
-    implementation("androidx.camera:camera-camera2:$camerax")
-    implementation("androidx.camera:camera-lifecycle:$camerax")
-    implementation("androidx.camera:camera-video:$camerax")
-    implementation("androidx.camera:camera-view:$camerax")
-    // camera-view тянет fragment 1.1.0, а с версией ниже 1.3.0 lint не пропускает release-сборку.
-    implementation("androidx.fragment:fragment:1.8.9")
     implementation("androidx.work:work-runtime:2.12.0")
 }

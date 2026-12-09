@@ -26,8 +26,7 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
- * Отправляет CSV и JSON одной записи на отладочный сервер `ai_ad_debug_server`. Видео не
- * отправляется, файлы с телефона не удаляются.
+ * Отправляет CSV с координатами на отладочный сервер `ai_ad_debug_server` и хранит копию на телефоне.
  *
  * Задача ждёт сеть. При обрыве, ответе 5xx, 408 или 429 она повторяется с растущей паузой.
  * После каждого файла SHA-256 сверяется с тем, что насчитал сервер, и при расхождении отправка
@@ -37,34 +36,32 @@ import java.util.concurrent.TimeUnit
 class UploadWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
 
     /**
-     * Отправляет все найденные файлы записи и выбирает итог задачи WorkManager.
+     * Отправляет CSV записи и выбирает итог задачи WorkManager.
      *
      * @return Успех, повтор или необратимая ошибка отправки.
      */
     override fun doWork(): Result {
         val prefix = inputData.getString(KEY_PREFIX) ?: return Result.failure()
-        val recordingId = File(prefix).name
-        val device = deviceId(applicationContext)
-        var retry = false
-        for (suffix in SUFFIXES) {
-            val file = File(prefix + suffix)
-            if (!file.isFile) continue
-            when (val outcome = send(file, device, recordingId)) {
-                Outcome.Sent -> Unit
-                Outcome.Retry -> retry = true
-                is Outcome.Rejected -> {
-                    val error = Data.Builder().putString(KEY_ERROR, outcome.reason).build()
-                    return Result.failure(error)
-                }
+        val file = File("$prefix.csv")
+        val outcome = if (file.isFile) {
+            send(file, deviceId(applicationContext), file.nameWithoutExtension)
+        } else {
+            Outcome.Rejected(applicationContext.getString(R.string.error_csv_missing))
+        }
+        return when (outcome) {
+            Outcome.Sent -> Result.success()
+            Outcome.Retry -> Result.retry()
+            is Outcome.Rejected -> {
+                val error = Data.Builder().putString(KEY_ERROR, outcome.reason).build()
+                Result.failure(error)
             }
         }
-        return if (retry) Result.retry() else Result.success()
     }
 
     /**
      * Отправляет один файл и сверяет его SHA-256 с ответом сервера.
      *
-     * @param file Локальный CSV- или JSON-файл.
+     * @param file Локальный CSV с координатами.
      * @param device Идентификатор телефона в пути сервера.
      * @param recordingId Идентификатор записи в пути сервера.
      * @return Результат отправки: успех, повтор или отказ сервера.
@@ -80,7 +77,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
             connection.readTimeout = TIMEOUT_MS
             connection.setFixedLengthStreamingMode(file.length())
             connection.setRequestProperty("Authorization", "Bearer ${BuildConfig.DEBUG_SERVER_TOKEN}")
-            connection.setRequestProperty("Content-Type", contentType(file))
+            connection.setRequestProperty("Content-Type", "text/csv")
             val digest = MessageDigest.getInstance("SHA-256")
             DigestOutputStream(connection.outputStream, digest).use { output ->
                 file.inputStream().use { it.copyTo(output) }
@@ -125,9 +122,6 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
         private const val KEY_PREFIX = "prefix"
         private const val TIMEOUT_MS = 30_000
 
-        // Всё, что пишет запись, кроме видео.
-        private val SUFFIXES = listOf(".csv", "_cells.csv", "_imu.csv", "_gnss.csv", "_meta.json")
-
         /** Отправка есть только в debug-сборке, где в local.properties заданы адрес и токен. */
         val isConfigured: Boolean
             get() = BuildConfig.DEBUG_SERVER_URL.isNotEmpty() &&
@@ -137,9 +131,11 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
          * Ставит в очередь отправку записи с заменой прежней задачи для того же имени.
          *
          * @param context Контекст приложения для доступа к WorkManager.
-         * @param prefix Путь к файлам записи без расширения.
+         * @param file Локальный CSV с координатами.
          */
-        fun enqueue(context: Context, prefix: String) {
+        fun enqueue(context: Context, file: File) {
+            val prefix = file.path.removeSuffix(".csv")
+            val recordingId = file.nameWithoutExtension
             val request = OneTimeWorkRequest.Builder(UploadWorker::class.java)
                 .setInputData(Data.Builder().putString(KEY_PREFIX, prefix).build())
                 .setConstraints(
@@ -147,14 +143,14 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
                 )
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .addTag(TAG_UPLOAD)
-                .addTag(TAG_RECORDING_PREFIX + File(prefix).name)
+                .addTag(TAG_RECORDING_PREFIX + recordingId)
                 .build()
             WorkManager.getInstance(context)
-                .enqueueUniqueWork("upload-${File(prefix).name}", ExistingWorkPolicy.REPLACE, request)
+                .enqueueUniqueWork("upload-$recordingId", ExistingWorkPolicy.REPLACE, request)
         }
 
         /**
-         * Находит имя записи, которую отправляет задача, например `20260929_110615`.
+         * Находит имя записи, которую отправляет задача, например `20260929_110615_240`.
          *
          * Имена содержат время старта, поэтому при сравнении строк последняя запись оказывается
          * наибольшей.
@@ -166,15 +162,6 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
             info.tags.firstOrNull { it.startsWith(TAG_RECORDING_PREFIX) }
                 ?.removePrefix(TAG_RECORDING_PREFIX)
                 .orEmpty()
-
-        /**
-         * Выбирает MIME-тип по расширению файла телеметрии.
-         *
-         * @param file CSV- или JSON-файл записи.
-         * @return `application/json` для JSON, иначе `text/csv`.
-         */
-        private fun contentType(file: File) =
-            if (file.name.endsWith(".json")) "application/json" else "text/csv"
 
         /**
          * Собирает имя папки телефона из производителя, модели и начала ANDROID_ID.
